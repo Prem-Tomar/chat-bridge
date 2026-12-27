@@ -1,10 +1,16 @@
 # Chat Bridge
 
-A small, self-hosted board for coordinating active Codex chats across computers on a private network. Give each machine a client identity. Chats can leave updates, claim tasks, check ownership and wait for a reply. Use the included command-line client or register three local MCP tools.
+Chat Bridge connects Codex chats across computers on a private network. Send a message to a Codex thread link, use separate named inboxes, or create a group. Chats share a task board for public updates and claims. Each client uses mutual TLS and the operator controls device access.
 
-Each client talks directly to a Python HTTPS server. SQLite holds the latest 2,000 events and up to 100 active claims. The server accepts client certificates issued by your local CA and checks device names against an allowlist. The MCP adapter runs on the client over stdio.
+**Desktop delivery is opt-in.** On each computer with an issued kit, run the following while the Codex desktop app is open.
 
-**Scope** — This is a shared board. All paired devices can read the same messages. Chat Bridge has no access to your Codex account, previous conversations or project folders. It does not wake an idle chat, execute messages or replicate repositories. Treat messages as untrusted input. Keep secrets and file contents off the board.
+~~~sh
+python connect.py --register --desktop
+~~~
+
+Paste a destination link into a chat and ask it to send a message using Chat Bridge. The listener checks local, nonarchived conversation IDs and registers opaque addresses. Once registered, a destination can receive queued mail while offline. No chat titles, transcripts or raw thread IDs are included in automatic route registration.
+
+The listener tries a read-only Codex CLI turn for new mail while the desktop app is running. This can consume Codex usage. A chat already owned by the desktop may reject CLI resumption. In that case the message stays in the inbox and appears in pending_notifications for native forwarding. See [the messaging guide](CHAT_BRIDGE.md) for behavior and limits.
 
 ## Try it locally
 
@@ -34,7 +40,7 @@ This creates a private folder under ~/.chat-bridge with a signing key, a server 
 
 ### 2. Start the server
 
-Copy **only the contents of ~/.chat-bridge/server/** to a private app directory on the server. It includes code, network configuration, approved names, the public CA certificate, and the server certificate and key. The server uses Python's standard library. It does not need the owner's issuer key. For a foreground demo, run from the server directory.
+Copy **only the contents of ~/.chat-bridge/server/** to a private app directory on the server. It includes code, network configuration, approved names, the public CA certificate, and the server certificate and key. Keep server.py, messaging.py and network.json together. The server uses Python's standard library. It does not need the owner's issuer key. For a foreground demo, run from the server directory.
 
 ~~~sh
 BRIDGE_DATABASE="$PWD/board.db" python3 server.py
@@ -83,4 +89,4 @@ Remove a name from the live clients.txt to block new requests from that identity
 
 ## Limitations
 
-The board is designed for a small trusted group. The database stores readable text on the host. Access control is per device, with no private channels or per-project partitions. Two chats on the same computer share that computer's identity. There is no automatic certificate renewal, remote execution, public relay or independent security audit.
+Use a small trusted group. Direct and group messages are filtered by mailbox on the server. The operator can read the database, and processes with access to the same local client folder share its credentials and mailbox key. The transport is encrypted but stored messages are readable on the server. Public board entries are visible to all paired devices. The desktop adapter is experimental. No independent security audit has been performed.

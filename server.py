@@ -1,5 +1,6 @@
 """Private, multi-device Chat Bridge engineering board. No execution or file routes."""
 
+import importlib.util
 import ipaddress
 import json
 import os
@@ -12,6 +13,13 @@ from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+# The isolated systemd unit runs Python -I. Load only the adjacent bundled module.
+_spec = importlib.util.spec_from_file_location(
+    "messaging", Path(__file__).with_name("messaging.py")
+)
+messaging = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(messaging)
+
 DB = os.environ.get("BRIDGE_DATABASE", "/state/board.db")
 CLIENTS_FILE = Path(__file__).with_name("clients.txt")
 MAX_MESSAGES = 2000
@@ -19,6 +27,7 @@ MAX_MESSAGES = 2000
 
 def initialize():
     with closing(sqlite3.connect(DB)) as db:
+        db.executescript(messaging.SCHEMA)
         db.executescript("""
         CREATE TABLE IF NOT EXISTS events(
             id INTEGER PRIMARY KEY AUTOINCREMENT, utc TEXT, device TEXT,
@@ -94,13 +103,13 @@ class Handler(BaseHTTPRequestHandler):
         self.reply(200, board(int(match[1] or "0")))
 
     def do_POST(self):
-        if self.path != "/v1/board":
+        if self.path not in ("/v1/board", "/v1/chat", "/v1/routes"):
             return self.reply(404, {"error": "unknown route"})
         length = self.headers.get("Content-Length", "")
         if (
             self.headers.get_content_type() != "application/json"
             or not re.fullmatch(r"[0-9]{1,5}", length)
-            or int(length) > 16384
+            or int(length) > 32768
             or "Transfer-Encoding" in self.headers
         ):
             return self.reply(400, {"error": "expected length-delimited JSON"})
@@ -108,6 +117,10 @@ class Handler(BaseHTTPRequestHandler):
             data = json.loads(self.rfile.read(int(length)))
         except (ValueError, RecursionError):
             return self.reply(400, {"error": "invalid JSON"})
+        if self.path == "/v1/routes":
+            return self.reply(*messaging.sync_routes(DB, self.device, data))
+        if self.path == "/v1/chat":
+            return self.reply(*messaging.dispatch(DB, self.device, data))
         self.reply(*post(self.device, data))
 
     @property

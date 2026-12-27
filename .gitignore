@@ -12,3 +12,7 @@ clients.txt
 .chat-bridge/
 .env
 .ruff_cache/
+
+desktop.*
+desktop-*.json
+desktop-*.tmp

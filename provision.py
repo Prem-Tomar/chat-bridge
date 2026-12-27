@@ -95,7 +95,15 @@ for device in devices:
     if is_server:
         (folder / "clients.txt").write_text("owner\npeer\n")
         shutil.copyfile(Path(__file__).with_name("server.py"), folder / "server.py")
+        shutil.copyfile(Path(__file__).with_name("messaging.py"), folder / "messaging.py")
     if not is_server:
-        for name in ["board.py", "mcp_bridge.py", "connect.py", "CHAT_BRIDGE.md"]:
+        for name in [
+            "chat.py",
+            "watch.py",
+            "board.py",
+            "mcp_bridge.py",
+            "connect.py",
+            "CHAT_BRIDGE.md",
+        ]:
             shutil.copyfile(Path(__file__).with_name(name), folder / name)
     print(device, cert.not_valid_after_utc.isoformat())

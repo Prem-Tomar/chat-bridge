@@ -55,6 +55,8 @@ class SetupTests(unittest.TestCase):
                         "client.crt",
                         "ca.crt",
                         "network.json",
+                        "chat.py",
+                        "watch.py",
                         "board.py",
                         "connect.py",
                         "mcp_bridge.py",
@@ -64,7 +66,7 @@ class SetupTests(unittest.TestCase):
                 archive.extractall(home / "guest")
             env2 = dict(env, HOME=str(home / "second"), USERPROFILE=str(home / "second"))
             server = subprocess.Popen(
-                [sys.executable, "server.py"], env=env, cwd=root / "server"
+                [sys.executable, "-I", "-B", "server.py"], env=env, cwd=root / "server"
             )
             try:
                 for _ in range(80):
@@ -98,6 +100,22 @@ class SetupTests(unittest.TestCase):
                     timeout=20,
                 )
                 guest = home / "second/.chat-bridge/client/board.py"
+                owner_chat = root / "owner/chat.py"
+                guest_chat = guest.with_name("chat.py")
+                run(owner_chat, "alice", "register")
+                run(guest_chat, "bob", "register")
+                mid = json.loads(run(owner_chat, "alice", "send", "@peer/bob", "hello").stdout)[
+                    "id"
+                ]
+                self.assertEqual(
+                    json.loads(run(guest_chat, "bob", "inbox").stdout)["messages"][0]["id"], mid
+                )
+                run(guest_chat, "bob", "ack", str(mid))
+                self.assertTrue(
+                    json.loads(run(owner_chat, "alice", "status", str(mid)).stdout)[
+                        "recipients"
+                    ][0]["acknowledged"]
+                )
                 run(owner, "claim", "guide")
                 self.assertNotEqual(run(guest, "claim", "guide", check=False).returncode, 0)
                 run(guest, "note", "guide", "verified")
