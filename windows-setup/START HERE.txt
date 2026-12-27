@@ -2,7 +2,7 @@ CHAT BRIDGE  |  Windows x64  |  One-time setup for this Codex account
 
 Use this package only if supplied privately by your bridge owner. It contains
 the installer, a public CA fingerprint and guides. There are no device keys.
-Cloning the project gives you source code. It cannot authenticate this PC.
+The source checkout also supports LAN joining through onboard.py.
 
 1. CONNECT ONCE
 
@@ -15,7 +15,17 @@ Cloning the project gives you source code. It cannot authenticate this PC.
    b. Extract the entire Windows setup ZIP into its own private folder.
       Do not run setup from Explorer's ZIP preview or from a source checkout.
 
-   c. If unsure whether this PC is paired, open PowerShell in that folder.
+   c. For LAN joining, open PowerShell in that folder. Replace IP:PORT with
+      the private server address. No device ZIP or password is needed.
+
+          .\bridge-setup.exe check --server IP:PORT
+          .\bridge-setup.exe install --server IP:PORT
+
+      The second command registers MCP, adds guidance for future chats and
+      enables desktop delivery, which can use Codex turns. Use named-only
+      instead of install to skip desktop delivery. Continue at step e.
+
+      For certificate-only access, open PowerShell in that folder.
       Run this read-only check.
 
           .\bridge-setup.exe check
@@ -23,7 +33,7 @@ Cloning the project gives you source code. It cannot authenticate this PC.
       If you see "Authenticated as" with the expected device name, double-click
       "Set up Chat Bridge.cmd". No new device kit is needed.
 
-      If you see "No paired client found", obtain the private device ZIP that
+      If you see "No paired client found" in certificate-only mode, obtain the ZIP that
       the owner issued specifically for this computer. Keep that ZIP intact.
       Drag it onto "Set up Chat Bridge.cmd" in the extracted setup folder.
       Only the four identity and network files are read from the device ZIP.

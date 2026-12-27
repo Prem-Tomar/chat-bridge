@@ -15,6 +15,7 @@ use zip::ZipArchive;
 const START: &str = "<!-- chat-bridge-coordination:start -->";
 const END: &str = "<!-- chat-bridge-coordination:end -->";
 const FILES: [&str; 4] = ["ca.crt", "client.crt", "client.key", "network.json"];
+const LAN_FILES: [&str; 3] = ["ca.crt", "device.key", "network.json"];
 const PROGRAM: &[u8] = include_bytes!(env!(
     "CHAT_BRIDGE_CLIENT_EXE",
     "Set CHAT_BRIDGE_CLIENT_EXE to the absolute path of the trusted native client"
@@ -87,6 +88,14 @@ impl Scratch {
 }
 impl Drop for Scratch {
     fn drop(&mut self) {
+        let client = self.0.join("client");
+        for name in LAN_FILES
+            .into_iter()
+            .chain(["chat-bridge.exe", "CHAT_BRIDGE.md"])
+        {
+            let _ = fs::remove_file(client.join(name));
+        }
+        let _ = fs::remove_dir(client);
         for name in FILES.into_iter().chain(["chat-bridge.exe"]) {
             let _ = fs::remove_file(self.0.join(name));
         }
@@ -203,7 +212,12 @@ fn registration(dir: &Path, exe: &Path) -> Result<bool> {
     }
     Ok(false)
 }
-fn setup(kit: Option<PathBuf>, desktop: bool, check_only: bool) -> Result<()> {
+fn setup(
+    kit: Option<PathBuf>,
+    server: Option<std::net::SocketAddrV4>,
+    desktop: bool,
+    check_only: bool,
+) -> Result<()> {
     let folder = env::current_exe()?
         .parent()
         .context("No package folder")?
@@ -217,28 +231,65 @@ fn setup(kit: Option<PathBuf>, desktop: bool, check_only: bool) -> Result<()> {
     let installed = ["client", "windows", "owner"]
         .into_iter()
         .map(|s| root.join(s))
-        .filter(|p| p.join("client.crt").is_file())
+        .filter(|p| p.join("client.crt").is_file() || p.join("device.key").is_file())
         .collect::<Vec<_>>();
     ensure!(
         installed.len() <= 1,
         "Multiple existing client identities. Keep them intact and verify the active MCP registration."
     );
     let dir = installed.first().cloned().unwrap_or(root.join("client"));
+    let stage = temp.0.join("chat-bridge.exe");
+    write_new(&stage, PROGRAM)?;
+    let generated = temp.0.join("client");
     let src = if let Some(path) = kit {
+        ensure!(
+            !dir.join("device.key").exists(),
+            "Existing LAN identity preserved"
+        );
         extract(&path, &temp.0)?;
         CertificateDer::from_pem_file(temp.0.join("client.crt"))
             .context("Invalid kit certificate")?;
         &temp.0
+    } else if let Some(addr) = server {
+        if installed.is_empty() {
+            ensure!(
+                !root.join("ca.key").exists()
+                    && !["network.json", "ca.crt", "client.key", "mailbox.key"]
+                        .iter()
+                        .any(|name| dir.join(name).exists()),
+                "Incomplete installation. Existing files preserved."
+            );
+            output(
+                Command::new(&stage)
+                    .arg("--root")
+                    .arg(&temp.0)
+                    .args(["connect", "--server", &addr.to_string()])
+                    .output()?,
+            )?;
+            &generated
+        } else {
+            let config: V = serde_json::from_slice(&fs::read(dir.join("network.json"))?)?;
+            ensure!(
+                config["host"] == addr.ip().to_string() && config["port"] == addr.port(),
+                "Existing server differs. Identity preserved."
+            );
+            &dir
+        }
     } else {
         ensure!(
             !installed.is_empty(),
-            "No paired client found. The repository contains code only. Drag this PC's assigned Chat-Bridge-peer ZIP onto Set up Chat Bridge.cmd. If you do not have a kit, ask the owner to issue one for this PC."
+            "No paired client found. Use --server IP:PORT for LAN access or supply this PC's assigned kit."
         );
         &dir
     };
     trust(src, pin)?;
+    let files: &[&str] = if src == &generated {
+        &LAN_FILES
+    } else {
+        &FILES
+    };
     if src != &dir {
-        for name in FILES {
+        for name in files {
             let path = dir.join(name);
             if path.exists() {
                 ensure!(
@@ -256,14 +307,17 @@ fn setup(kit: Option<PathBuf>, desktop: bool, check_only: bool) -> Result<()> {
             "An operator bootstrap exists. Do not mix it with a peer kit."
         );
     }
-    let stage = temp.0.join("chat-bridge.exe");
-    write_new(&stage, PROGRAM)?;
     let health = call(&stage,src,&["board","health"]).context(
         "Could not authenticate. Check Windows date/time, private LAN, certificate dates and the server's approved device names"
     )?;
     let device = health["device"].as_str().context("No device identity")?;
     ensure!(health["ok"] == true, "Health check failed");
-    if src != &dir {
+    if src == &generated {
+        ensure!(
+            device.starts_with("lan-") && health["lan_join"] == true,
+            "LAN joining unavailable"
+        );
+    } else if src != &dir {
         ensure!(
             device == "peer" || device.starts_with("peer-"),
             "The selected kit is not a peer identity"
@@ -297,7 +351,7 @@ fn setup(kit: Option<PathBuf>, desktop: bool, check_only: bool) -> Result<()> {
     ensure_file(&local, &fs::read(me)?)?;
     if src != &dir {
         fs::create_dir_all(&dir)?;
-        for name in FILES {
+        for name in files {
             ensure_file(&dir.join(name), &fs::read(src.join(name))?)?;
         }
     }
@@ -382,17 +436,25 @@ fn main() -> Result<()> {
     let mut args = env::args().skip(1);
     let action = args.next().unwrap_or_default();
     match action.as_str() {
-        "install" | "named-only" | "check" => setup(
-            args.next().map(PathBuf::from),
-            action == "install",
-            action == "check",
-        ),
+        "install" | "named-only" | "check" => {
+            let (kit, server) = match args.next() {
+                Some(flag) if flag == "--server" => {
+                    (None, Some(args.next().context("Missing IP:PORT")?.parse()?))
+                }
+                path => (path.map(PathBuf::from), None),
+            };
+            ensure!(
+                args.next().is_none(),
+                "Use either --server IP:PORT or a device ZIP"
+            );
+            setup(kit, server, action == "install", action == "check")
+        }
         "join" | "peers" => peers(
             &args.next().context("Missing project code")?,
             action == "join",
         ),
         _ => bail!(
-            "Use check [device.zip], install [device.zip], named-only [device.zip], join PROJECT or peers PROJECT"
+            "Use check, install or named-only with optional --server IP:PORT or device.zip, or join PROJECT or peers PROJECT"
         ),
     }
 }

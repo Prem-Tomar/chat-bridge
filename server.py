@@ -1,10 +1,12 @@
 """Private, multi-device Chat Bridge engineering board. No execution or file routes."""
 
+import hashlib
 import importlib.util
 import ipaddress
 import json
 import os
 import re
+import socket
 import sqlite3
 import ssl
 import threading
@@ -23,6 +25,7 @@ _spec.loader.exec_module(messaging)
 DB = os.environ.get("BRIDGE_DATABASE", "/state/board.db")
 CLIENTS_FILE = Path(__file__).with_name("clients.txt")
 MAX_MESSAGES = 2000
+CA_QUERY = b"CHAT-BRIDGE-CA/1\n"
 
 
 def initialize():
@@ -76,11 +79,34 @@ def board(after):
         db.row_factory = sqlite3.Row
         db.execute("BEGIN")
         owners = dict(db.execute("SELECT task,device FROM claims"))
-        events = db.execute("SELECT * FROM events WHERE id>? ORDER BY id LIMIT 100", (after,))
+        events = db.execute(
+            "SELECT * FROM events WHERE id>? ORDER BY id LIMIT 100", (after,)
+        )
         return {"claims": owners, "events": [dict(row) for row in events]}
 
 
 class Handler(BaseHTTPRequestHandler):
+    def parse_request(self):
+        if not super().parse_request():
+            return False
+        cert = self.connection.getpeercert()
+        if cert:
+            self.device = dict(rdn[0] for rdn in cert["subject"]).get("commonName")
+            return self.device in CLIENTS_FILE.read_text().splitlines()
+        # Only opt-in LAN connections can reach this path. The device label
+        # is derived here, never supplied by a client or taken from a message.
+        values = self.headers.get_all("Authorization", [])
+        match = (
+            re.fullmatch(r"Bearer ([0-9a-f]{64})", values[0])
+            if len(values) == 1
+            else None
+        )
+        if not self.server.lan_join or not match:
+            self.reply(401, {"error": "device identity required"})
+            return False
+        self.device = "lan-" + hashlib.sha256(match[1].encode("ascii")).hexdigest()[:32]
+        return True
+
     def log_message(self, *args):
         pass  # Keep message bodies and query strings out of logs.
 
@@ -95,7 +121,10 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         if self.path == "/health":
-            self.reply(200, {"ok": True, "device": self.device})
+            self.reply(
+                200,
+                {"ok": True, "device": self.device, "lan_join": self.server.lan_join},
+            )
             return
         match = re.fullmatch(r"/v1/board(?:\?after=([0-9]{1,18}))?", self.path)
         if not match:
@@ -123,10 +152,6 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(*messaging.dispatch(DB, self.device, data))
         self.reply(*post(self.device, data))
 
-    @property
-    def device(self):
-        return dict(rdn[0] for rdn in self.connection.getpeercert()["subject"])["commonName"]
-
 
 class BoardServer(ThreadingHTTPServer):
     # Handshake inside each bounded worker, so one stalled client cannot
@@ -139,10 +164,14 @@ class BoardServer(ThreadingHTTPServer):
     def process_request_thread(self, request, addr):
         try:
             request.settimeout(6)
+            if self.lan_join and request.recv(1, socket.MSG_PEEK) == CA_QUERY[:1]:
+                # Trust on first use. Only the public CA is available before TLS.
+                with request.makefile("rb") as reader:
+                    if reader.readline(len(CA_QUERY)) == CA_QUERY:
+                        request.sendall(self.public_ca)
+                return
             with self.context.wrap_socket(request, server_side=True) as conn:
-                name = dict(rdn[0] for rdn in conn.getpeercert()["subject"]).get("commonName")
-                if name in CLIENTS_FILE.read_text().splitlines():
-                    self.finish_request(conn, addr)
+                self.finish_request(conn, addr)
         except (OSError, ssl.SSLError):
             pass
         finally:
@@ -154,6 +183,14 @@ if __name__ == "__main__":
     config = json.loads(Path("network.json").read_text())
     ADDRESS = config["host"]
     LAN = ipaddress.IPv4Network(config["network"])
+    lan_join = config.get("lan_join", False)
+    if type(lan_join) is not bool:
+        raise ValueError("lan_join must be a boolean")
+    if lan_join and not any(
+        LAN.subnet_of(ipaddress.IPv4Network(block))
+        for block in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8")
+    ):
+        raise ValueError("LAN joining requires a private IPv4 subnet")
     if ipaddress.IPv4Address(ADDRESS) not in LAN:
         raise ValueError("Network must include the server address")
     initialize()
@@ -161,7 +198,14 @@ if __name__ == "__main__":
     ctx.minimum_version = ssl.TLSVersion.TLSv1_3
     ctx.load_cert_chain("server.crt", "server.key")
     ctx.load_verify_locations("ca.crt")
-    ctx.verify_mode = ssl.CERT_REQUIRED
+    ctx.verify_mode = ssl.CERT_OPTIONAL if lan_join else ssl.CERT_REQUIRED
     with BoardServer((ADDRESS, config["port"]), Handler) as service:
+        service.lan_join = lan_join
+        service.public_ca = b""
+        if lan_join:
+            certificate = ssl.PEM_cert_to_DER_cert(
+                Path("ca.crt").read_text(encoding="ascii")
+            )
+            service.public_ca = ssl.DER_cert_to_PEM_cert(certificate).encode("ascii")
         service.context = ctx
         service.serve_forever()

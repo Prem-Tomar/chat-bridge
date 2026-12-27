@@ -14,6 +14,6 @@ python -B test_setup.py -v
 .\Package.ps1 -PublicCA "PATH_TO_PUBLIC_CA_CERTIFICATE"
 ~~~
 
-3. Distribute the resulting setup ZIP privately. The setup ZIP includes the executable and the public CA fingerprint, without credentials or network settings. The assigned device ZIP is separate. Never commit either archive or a generated fingerprint. See [START HERE.txt](START%20HERE.txt) for end-user instructions.
+3. Distribute the resulting setup ZIP privately. The setup ZIP includes the executable and the public CA fingerprint, without credentials or network settings. For LAN joining the embedded client must support `connect --server IP:PORT`. Run `.\bridge-setup.exe check --server IP:PORT` followed by `.\bridge-setup.exe install --server IP:PORT`. Use `named-only` instead of `install` to skip automatic desktop notifications. Certificate-only bridges require a separate assigned device ZIP. Never commit either archive or a generated fingerprint. See [START HERE.txt](START%20HERE.txt) for end-user instructions.
 
 Setup checks the expected certificate authority, authenticates the device, preserves compatible MCP registrations and adds marked guidance for future chats. It reads only fixed data entries from an assigned kit. It does not execute code from the kit. The tests use disposable Codex profiles and a loopback server. They do not start desktop notifications.

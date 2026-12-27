@@ -3,6 +3,7 @@
 import argparse
 import http.client
 import json
+import re
 import ssl
 import time
 from pathlib import Path
@@ -13,14 +14,28 @@ HERE = Path(__file__).resolve().parent
 def request(path, data=None):
     ctx = ssl.create_default_context(cafile=str(HERE / "ca.crt"))
     ctx.minimum_version = ssl.TLSVersion.TLSv1_3
-    ctx.load_cert_chain(HERE / "client.crt", HERE / "client.key")
     config = json.loads((HERE / "network.json").read_text())
-    conn = http.client.HTTPSConnection(config["host"], config["port"], context=ctx, timeout=8)
+    headers = {}
+    if (HERE / "device.key").exists():
+        token = (HERE / "device.key").read_text(encoding="ascii")
+        if not re.fullmatch("[0-9a-f]{64}", token) or (HERE / "client.crt").exists():
+            raise RuntimeError("Invalid or conflicting device identity")
+        headers["Authorization"] = "Bearer " + token
+    else:
+        ctx.load_cert_chain(HERE / "client.crt", HERE / "client.key")
+    conn = http.client.HTTPSConnection(
+        config["host"], config["port"], context=ctx, timeout=8
+    )
     try:
         if data is None:
-            conn.request("GET", path)
+            conn.request("GET", path, headers=headers)
         else:
-            conn.request("POST", path, json.dumps(data), {"Content-Type": "application/json"})
+            conn.request(
+                "POST",
+                path,
+                json.dumps(data),
+                {**headers, "Content-Type": "application/json"},
+            )
         response = conn.getresponse()
         result = json.loads(response.read())
         if response.status >= 400:

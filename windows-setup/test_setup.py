@@ -41,6 +41,11 @@ class Setup(unittest.TestCase):
         self.call(self.owner, BIN, "--root", self.root, "provision", "peer-test")
         self.call(self.owner, BIN, "--root", self.root, "kit", "peer-test")
         (self.root / "server/clients.txt").write_text("owner\npeer\npeer-test\n")
+        self.server = f"127.0.0.1:{port}"
+        config = self.root / "server/network.json"
+        config.write_text(
+            json.dumps(dict(json.loads(config.read_text()), lan_join=True))
+        )
         self.zip = self.root / "Chat-Bridge-peer.zip"
         self.zip2 = self.root / "Chat-Bridge-peer-test.zip"
         der = ssl.PEM_cert_to_DER_cert((self.root / "server/ca.crt").read_text())
@@ -87,6 +92,29 @@ class Setup(unittest.TestCase):
         )
         self.assertEqual(p.returncode == 0, ok, p.stderr + p.stdout)
         return p.stdout if ok else p.stderr
+
+    def test_lan_setup(self):
+        args = ("--server", self.server)
+        root = self.home / "first/.chat-bridge"
+        pin = self.pin.read_bytes()
+        self.pin.write_text("0" * 64)
+        self.assertIn(
+            "different certificate authority",
+            self.call(self.first, self.exe, "named-only", *args, ok=False),
+        )
+        self.pin.write_bytes(pin)
+        self.assertIn(
+            "Authenticated as lan-", self.call(self.first, self.exe, "check", *args)
+        )
+        self.assertFalse(root.exists())
+        result = self.call(self.first, self.exe, "named-only", *args)
+        first = result.splitlines()[0]
+        self.assertTrue(first.startswith("Authenticated as lan-"))
+        self.assertIn(first, self.call(self.first, self.exe, "named-only", *args))
+        self.call(self.first, self.exe, "check", "--server", "127.0.0.1:1", ok=False)
+        self.call(self.first, self.exe, "named-only", self.zip, ok=False)
+        self.assertIn(first, self.call(self.first, self.exe, "check"))
+        self.assertFalse((root / "client/client.crt").exists())
 
     def test_safety(self):
         self.assertIn(

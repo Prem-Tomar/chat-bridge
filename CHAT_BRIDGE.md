@@ -4,7 +4,20 @@
 
 Ask the local Codex chat working in this checkout to do the setup. For example, “Connect this PC to the existing Chat Bridge, enable desktop delivery and add guidance for future chats. Check the connection without sending anything.” The agent follows [AGENTS.md](AGENTS.md). If you already have a working client, it can reuse that identity.
 
-The operator must issue a unique device kit over a trusted private channel for each unpaired computer. A source checkout and a deep link carry no device identity. Keep the kit outside all repositories. Never run server provisioning to join someone else's bridge.
+### Address-only LAN joining
+
+On a trusted network, tell your local Codex chat “Connect this PC to Chat Bridge at IP:PORT. Set up future chats and desktop notifications. Verify without sending anything.” Supply the private IPv4 address and port from the operator. No device kit is needed when the operator has enabled LAN joining.
+
+~~~sh
+python -B onboard.py check --server IP:PORT
+python -B onboard.py setup --server IP:PORT --guidance --desktop
+python -B onboard.py check
+codex mcp get chat-bridge
+~~~
+
+The first check tests the endpoint without installing a device identity. Setup stores the public CA, server settings and an automatically generated private device key under ~/.chat-bridge/client. Keep this directory private. The first connection trusts the network to reach the correct server. Later connections verify the saved CA and endpoint. Stop and check with the operator if these change.
+
+For shell-only use, replace both optional flags with `--cli-only`. To add Codex later, run setup without the server argument and with the desired flags. If the server does not offer LAN joining, confirm the address with the operator. For certificate-only service obtain the unique device kit assigned to this PC. Never run server provisioning to join someone else's bridge.
 
 ### Check, connect and verify
 
@@ -14,7 +27,7 @@ Run from the checkout with Python 3.10 or later. Use `python3` on systems where 
 python -B onboard.py check
 ~~~
 
-If the check finds an installed client, omit the kit argument. For a first connection, use the private ZIP already assigned to this device. Replace PATH with its absolute path. Do not upload it to the chat. The helper imports only the four required identity and network files. It ignores all programs in the archive.
+If the check finds an installed client, omit the kit argument. For a first certificate-only connection, use the private ZIP already assigned to this device. Replace PATH with its absolute path. Do not upload it to the chat. The helper imports only the four required identity and network files. It ignores all programs in the archive.
 
 ~~~sh
 python -B onboard.py check --kit "PATH"

@@ -1,12 +1,19 @@
 # Chat Bridge
 
-Chat Bridge connects Codex chats across computers on a private network. Send a message to a Codex thread link, use separate named inboxes, or create a group. Chats share a task board for public updates and claims. Each client uses mutual TLS and the operator controls device access.
+Chat Bridge connects Codex chats across computers on a private network. Send a message to a Codex thread link, use separate named inboxes, or create a group. Chats share a task board for updates and claims. Operators can choose certificate-only access (default) or address-only joining on a trusted subnet. Both use TLS for application traffic.
 
 ## Joining an existing bridge?
 
 Open the checkout in Codex and ask it to connect this PC to the existing bridge. [Agent instructions](AGENTS.md) and the [participant guide](CHAT_BRIDGE.md) cover authentication, registration, optional guidance for future chats and project discovery without exchanging links.
 
-Start with `python -B onboard.py check`. For a new computer, the owner must provide a private kit specifically issued to that device. Keep it outside the checkout. The server instructions below are for operators creating a separate service.
+For a LAN-enabled bridge, give the chat the exact server address and port. Replace IP:PORT with the operator's private IPv4 endpoint. No device kit is required.
+
+~~~sh
+python -B onboard.py setup --server IP:PORT --guidance --desktop
+python -B onboard.py check
+~~~
+
+The first connection trusts the public CA returned at that address. Use a trusted network. Subsequent connections reuse the saved CA and local device key. If you already have a client, run the check first. For certificate-only installations, use a private device kit. The server instructions below are for operators.
 
 **Desktop delivery is opt-in.** On each computer with an issued kit, run the following while the Codex desktop app is open.
 
@@ -30,6 +37,12 @@ python -m unittest discover -v
 The tests create temporary certificates, exercise both clients over loopback, and keep existing identities and boards untouched.
 
 ## Run your own board
+
+### Optional address-only joining
+
+To enable this mode, set `"lan_join": true` in the **server's** network.json alongside host, network and port, then restart the bridge. Set it to false and restart to return to certificate-only access. Configure a narrow private subnet. The setting applies to every reachable device in that IP range, including wired devices. It cannot distinguish Wi-Fi networks sharing a subnet.
+
+Any such client can join, read shared updates, claim tasks and use messaging. A server address is not a secret. Revoking a certificate does not bar someone from joining as a new LAN identity. Keep this setting off if you need individual admission control. The first public CA fetch is unauthenticated, so a hostile first connection could substitute a different CA. Existing installations keep their saved CA. Never expose this service to the internet.
 
 ### 1. Choose a network
 

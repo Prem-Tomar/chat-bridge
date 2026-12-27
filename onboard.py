@@ -5,7 +5,9 @@ import ipaddress
 import json
 import os
 import re
+import secrets
 import shutil
+import socket
 import ssl
 import subprocess
 import sys
@@ -20,6 +22,8 @@ import connect
 SOURCE = Path(__file__).resolve().parent
 ROOT = Path.home() / ".chat-bridge"
 IDENTITY = ("ca.crt", "client.crt", "client.key", "network.json")
+LAN_IDENTITY = ("ca.crt", "device.key", "network.json")
+ALLOWED = ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8")
 SCRIPTS = (
     "board.py",
     "chat.py",
@@ -42,7 +46,7 @@ def client_dir():
     found = [
         ROOT / n
         for n in ("client", "windows", "owner")
-        if (ROOT / n / "client.crt").is_file()
+        if any((ROOT / n / key).is_file() for key in ("client.crt", "device.key"))
     ]
     require(
         len(found) <= 1,
@@ -66,17 +70,63 @@ def unpack(path, folder):
             (folder / name).write_bytes(data)
 
 
+def identity_files(folder):
+    return LAN_IDENTITY if (folder / "device.key").exists() else IDENTITY
+
+
+def address_client(address, dest, scratch):
+    host, sep, port = address.partition(":")
+    require(
+        sep and re.fullmatch(r"[0-9]{1,5}", port),
+        "Use a private IPv4 address and port.",
+    )
+    ip = ipaddress.IPv4Address(host)
+    require(
+        1024 <= int(port) <= 65535
+        and any(ip in ipaddress.IPv4Network(s) for s in ALLOWED),
+        "Use a private IPv4 address and port 1024-65535.",
+    )
+    # Reuse the saved CA and device key. Never refresh trust on reconnect.
+    if any((dest / f).exists() for f in (*IDENTITY, "device.key", "mailbox.key")):
+        require(
+            (dest / "network.json").is_file(),
+            "Incomplete installation. Preserve existing keys.",
+        )
+        net = json.loads((dest / "network.json").read_text())
+        require(
+            (net["host"], net["port"]) == (host, int(port)),
+            "Existing server differs. Configuration preserved.",
+        )
+        return dest
+    with socket.create_connection((host, int(port)), timeout=8) as sock:
+        sock.sendall(b"CHAT-BRIDGE-CA/1\n")
+        with sock.makefile("rb") as stream:
+            ca = stream.read(16385)
+    require(
+        len(ca) <= 16384
+        and ca.startswith(b"-----BEGIN CERTIFICATE-----")
+        and ca.count(b"-----BEGIN") == 1
+        and ca.strip().endswith(b"-----END CERTIFICATE-----"),
+        "No bridge CA. Check the address and whether the operator enabled LAN joining.",
+    )
+    (scratch / "ca.crt").write_bytes(ca)
+    (scratch / "device.key").write_text(secrets.token_hex(32), encoding="ascii")
+    (scratch / "network.json").write_text(
+        json.dumps({"host": host, "network": f"{host}/32", "port": int(port)})
+    )
+    return scratch
+
+
 def health(folder):
     require(
-        all((folder / f).is_file() for f in IDENTITY),
-        "No complete local client. Supply this PC's assigned private ZIP with --kit. "
+        all((folder / f).is_file() for f in identity_files(folder)),
+        "No complete local client. Use --server IP:PORT for LAN joining or --kit for an assigned ZIP. "
         "A checkout alone has no device identity. Do not provision a new server.",
     )
     config = json.loads((folder / "network.json").read_text())
     subnet = ipaddress.IPv4Network(config["network"])
-    allowed = ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8")
     require(
-        any(subnet.subnet_of(ipaddress.IPv4Network(n)) for n in allowed)
+        any(subnet.subnet_of(ipaddress.IPv4Network(n)) for n in ALLOWED)
         and ipaddress.IPv4Address(config["host"]) in subnet
         and type(config["port"]) is int
         and 1024 <= config["port"] <= 65535,
@@ -84,6 +134,12 @@ def health(folder):
     )
     board.HERE = chat.HERE = folder
     result = board.request("/health")
+    if (folder / "device.key").exists():
+        require(
+            result.get("lan_join") is True
+            and re.fullmatch("lan-[0-9a-f]{32}", result.get("device", "")),
+            "Server did not confirm LAN joining.",
+        )
     require(
         result.get("ok") is True and isinstance(result.get("device"), str),
         "Health check failed.",
@@ -161,7 +217,8 @@ Keep all credentials, source files and chat histories private.
 
 def install(src, dest, mcp, runtime, args):
     require(
-        mcp in ("missing", "native", "python"),
+        mcp in ("missing", "native", "python")
+        or (getattr(args, "cli_only", False) and mcp == "cli-missing"),
         "Codex CLI missing, disabled or conflicting registration. Existing settings preserved.",
     )
     if src != dest:
@@ -170,11 +227,11 @@ def install(src, dest, mcp, runtime, args):
             "Owner installation found. Keep a peer kit on its assigned machine.",
         )
         dest.mkdir(parents=True, exist_ok=True, mode=0o700)
-        for name in IDENTITY:
+        for name in identity_files(src):
             if not (dest / name).exists():
                 with (dest / name).open("xb") as out:
                     out.write((src / name).read_bytes())
-    if mcp == "missing":
+    if mcp in ("missing", "cli-missing"):
         for name in SCRIPTS:
             target = dest / name
             require(
@@ -185,6 +242,8 @@ def install(src, dest, mcp, runtime, args):
         for name in SCRIPTS:
             if not (dest / name).exists():
                 shutil.copyfile(SOURCE / name, dest / name)
+        if getattr(args, "cli_only", False):
+            return mcp
         connect.register(dest)
         mcp, runtime = registration(dest)
     require(mcp in ("python", "native"), "MCP verification failed.")
@@ -258,6 +317,15 @@ def main():
     parser.add_argument("action", choices=("check", "setup", "join", "peers"))
     parser.add_argument("project", nargs="?")
     parser.add_argument(
+        "--cli-only",
+        action="store_true",
+        help="Install client files without Codex registration",
+    )
+    source = parser.add_mutually_exclusive_group()
+    source.add_argument(
+        "--server", help="Join an opt-in LAN bridge by private IPv4:port"
+    )
+    source.add_argument(
         "--kit", type=Path, help="Trusted device ZIP assigned to this computer"
     )
     parser.add_argument(
@@ -267,6 +335,11 @@ def main():
         "--guidance", action="store_true", help="Append guidance for future chats"
     )
     args = parser.parse_args()
+    require(
+        not args.cli_only
+        or (args.action == "setup" and not args.desktop and not args.guidance),
+        "--cli-only requires setup without --desktop or --guidance.",
+    )
     os.umask(0o077)
     require(
         args.action == "setup" or not (args.desktop or args.guidance),
@@ -274,14 +347,21 @@ def main():
     )
     dest = client_dir()
     if args.action in ("peers", "join"):
-        require(not args.kit, "Use the installed identity for discovery.")
+        require(
+            not args.kit and not args.server,
+            "Use the installed identity for discovery.",
+        )
         health(dest)
         print(json.dumps(discover(args.project, args.action == "join")))
         return
     require(args.project is None, "Use --kit PATH for an assigned ZIP.")
     with tempfile.TemporaryDirectory() as temp:
-        src = dest
+        src = address_client(args.server, dest, Path(temp)) if args.server else dest
         if args.kit:
+            require(
+                not (dest / "device.key").exists(),
+                "Preserve the installed LAN identity.",
+            )
             src = Path(temp)
             unpack(args.kit, src)
             for name in IDENTITY:
@@ -306,7 +386,9 @@ def main():
                     "device": device,
                     "mcp": mcp,
                     "desktop_enabled": (dest / "desktop.enabled").is_file(),
-                    "installed": (dest / "client.crt").is_file(),
+                    "installed": all(
+                        (dest / name).is_file() for name in identity_files(dest)
+                    ),
                 }
             )
         )
