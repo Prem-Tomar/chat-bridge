@@ -1,0 +1,19 @@
+[Unit]
+Description=Private Chat Bridge coordination board
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/bwrap --unshare-all --share-net --die-with-parent --new-session --ro-bind /usr /usr --symlink usr/lib /lib --symlink usr/lib64 /lib64 --dev /dev --proc /proc --tmpfs /tmp --ro-bind %h/.local/share/chat-bridge/app /app --bind %h/.local/share/chat-bridge/state /state --chdir /app --clearenv --setenv PATH /usr/bin --cap-drop ALL /usr/bin/python3 -I -B /app/server.py
+Restart=always
+RestartSec=8
+UMask=0077
+NoNewPrivileges=yes
+MemoryMax=128M
+CPUQuota=25%
+TasksMax=24
+LimitNOFILE=128
+LimitCORE=0
+
+[Install]
+WantedBy=default.target

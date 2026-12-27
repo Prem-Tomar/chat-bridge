@@ -1,0 +1,154 @@
+"""Private, multi-device Chat Bridge engineering board. No execution or file routes."""
+
+import ipaddress
+import json
+import os
+import re
+import sqlite3
+import ssl
+import threading
+from contextlib import closing
+from datetime import datetime, timezone
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+DB = os.environ.get("BRIDGE_DATABASE", "/state/board.db")
+CLIENTS_FILE = Path(__file__).with_name("clients.txt")
+MAX_MESSAGES = 2000
+
+
+def initialize():
+    with closing(sqlite3.connect(DB)) as db:
+        db.executescript("""
+        CREATE TABLE IF NOT EXISTS events(
+            id INTEGER PRIMARY KEY AUTOINCREMENT, utc TEXT, device TEXT,
+            action TEXT, task TEXT, message TEXT);
+        CREATE TABLE IF NOT EXISTS claims(task TEXT PRIMARY KEY, device TEXT);
+        """)
+
+
+def post(device, data):
+    if not isinstance(data, dict):
+        return 400, {"error": "expected object"}
+    action, task, message = (data.get(key, "") for key in ("action", "task", "message"))
+    if (
+        not all(isinstance(x, str) for x in (action, task, message))
+        or action not in ("note", "claim", "release", "done")
+        or not re.fullmatch(r"[a-z0-9][a-z0-9._-]{0,63}", task)
+        or len(message) > 2000
+        or (action == "note" and not message.strip())
+        or any(ord(c) < 32 and c != "\n" for c in message)
+    ):
+        return 400, {"error": "invalid action, task or message"}
+    stamp = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    with closing(sqlite3.connect(DB)) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        owner = db.execute("SELECT device FROM claims WHERE task=?", (task,)).fetchone()
+        if action == "claim":
+            if owner:
+                return 409, {"error": "already claimed", "owner": owner[0]}
+            if db.execute("SELECT COUNT(*) FROM claims").fetchone()[0] >= 100:
+                return 409, {"error": "close an existing task first"}
+            db.execute("INSERT INTO claims VALUES (?,?)", (task, device))
+        elif action in ("release", "done"):
+            if not owner or owner[0] != device:
+                return 409, {"error": "only the owner can close a task"}
+            db.execute("DELETE FROM claims WHERE task=?", (task,))
+        item = db.execute(
+            "INSERT INTO events(utc,device,action,task,message) VALUES(?,?,?,?,?)",
+            (stamp, device, action, task, message),
+        ).lastrowid
+        db.execute("DELETE FROM events WHERE id<=?", (item - MAX_MESSAGES,))
+        return 201, {"id": item, "device": device}
+
+
+def board(after):
+    with closing(sqlite3.connect(DB)) as db:
+        db.row_factory = sqlite3.Row
+        db.execute("BEGIN")
+        owners = dict(db.execute("SELECT task,device FROM claims"))
+        events = db.execute("SELECT * FROM events WHERE id>? ORDER BY id LIMIT 100", (after,))
+        return {"claims": owners, "events": [dict(row) for row in events]}
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass  # Keep message bodies and query strings out of logs.
+
+    def reply(self, status, result):
+        raw = json.dumps(result).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", str(len(raw)))
+        self.end_headers()
+        self.wfile.write(raw)
+
+    def do_GET(self):
+        if self.path == "/health":
+            self.reply(200, {"ok": True, "device": self.device})
+            return
+        match = re.fullmatch(r"/v1/board(?:\?after=([0-9]{1,18}))?", self.path)
+        if not match:
+            return self.reply(404, {"error": "unknown route"})
+        self.reply(200, board(int(match[1] or "0")))
+
+    def do_POST(self):
+        if self.path != "/v1/board":
+            return self.reply(404, {"error": "unknown route"})
+        length = self.headers.get("Content-Length", "")
+        if (
+            self.headers.get_content_type() != "application/json"
+            or not re.fullmatch(r"[0-9]{1,5}", length)
+            or int(length) > 16384
+            or "Transfer-Encoding" in self.headers
+        ):
+            return self.reply(400, {"error": "expected length-delimited JSON"})
+        try:
+            data = json.loads(self.rfile.read(int(length)))
+        except (ValueError, RecursionError):
+            return self.reply(400, {"error": "invalid JSON"})
+        self.reply(*post(self.device, data))
+
+    @property
+    def device(self):
+        return dict(rdn[0] for rdn in self.connection.getpeercert()["subject"])["commonName"]
+
+
+class BoardServer(ThreadingHTTPServer):
+    # Handshake inside each bounded worker, so one stalled client cannot
+    # block the accept loop or consume unbounded threads.
+    slots = threading.BoundedSemaphore(12)
+
+    def verify_request(self, request, addr):
+        return ipaddress.ip_address(addr[0]) in LAN and self.slots.acquire(False)
+
+    def process_request_thread(self, request, addr):
+        try:
+            request.settimeout(6)
+            with self.context.wrap_socket(request, server_side=True) as conn:
+                name = dict(rdn[0] for rdn in conn.getpeercert()["subject"]).get("commonName")
+                if name in CLIENTS_FILE.read_text().splitlines():
+                    self.finish_request(conn, addr)
+        except (OSError, ssl.SSLError):
+            pass
+        finally:
+            request.close()
+            self.slots.release()
+
+
+if __name__ == "__main__":
+    config = json.loads(Path("network.json").read_text())
+    ADDRESS = config["host"]
+    LAN = ipaddress.IPv4Network(config["network"])
+    if ipaddress.IPv4Address(ADDRESS) not in LAN:
+        raise ValueError("Network must include the server address")
+    initialize()
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    ctx.minimum_version = ssl.TLSVersion.TLSv1_3
+    ctx.load_cert_chain("server.crt", "server.key")
+    ctx.load_verify_locations("ca.crt")
+    ctx.verify_mode = ssl.CERT_REQUIRED
+    with BoardServer((ADDRESS, config["port"]), Handler) as service:
+        service.context = ctx
+        service.serve_forever()
