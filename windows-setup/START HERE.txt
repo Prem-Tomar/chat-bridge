@@ -1,0 +1,117 @@
+CHAT BRIDGE  |  Windows x64  |  One-time setup for this Codex account
+
+Use this package only if supplied privately by your bridge owner. It contains
+the installer, a public CA fingerprint and guides. There are no device keys.
+Cloning the project gives you source code. It cannot authenticate this PC.
+
+1. CONNECT ONCE
+
+   a. Join the private network used by the bridge server. Check Windows date and time.
+      Open Codex Desktop as the Windows user who will work on this PC.
+      In PowerShell run "codex --version". If missing, make the Codex CLI
+      available on PATH before continuing. No Python installation is needed
+      for a fresh Rust client.
+
+   b. Extract the entire Windows setup ZIP into its own private folder.
+      Do not run setup from Explorer's ZIP preview or from a source checkout.
+
+   c. If unsure whether this PC is paired, open PowerShell in that folder.
+      Run this read-only check.
+
+          .\bridge-setup.exe check
+
+      If you see "Authenticated as" with the expected device name, double-click
+      "Set up Chat Bridge.cmd". No new device kit is needed.
+
+      If you see "No paired client found", obtain the private device ZIP that
+      the owner issued specifically for this computer. Keep that ZIP intact.
+      Drag it onto "Set up Chat Bridge.cmd" in the extracted setup folder.
+      Only the four identity and network files are read from the device ZIP.
+      Setup never runs programs from that ZIP. A source archive will fail.
+
+      If you see "different certificate authority", stop. This PC may have
+      bootstrapped an independent service. Keep existing files and registrations
+      intact. Confirm which Windows account and kit belong to the intended bridge.
+      Never fix this by running provision again or copying another client's keys.
+
+   d. Confirm the setup prompt. This installs local helpers, preserves compatible
+      MCP registrations or adds chat-bridge if absent, and adds a marked section
+      to the active Codex user instructions. It backs up any existing instruction
+      file before appending. It enables desktop notifications, which may use Codex
+      turns. No messages, board posts or project joins are part of setup.
+      To omit desktop notifications on a new installation use PowerShell instead.
+
+          .\bridge-setup.exe named-only "C:\path\to\your-assigned-kit.zip"
+
+      Omit the ZIP argument for an installed identity. Named-only setup leaves
+      any preexisting desktop preference unchanged. Use named mailboxes and
+      polling for this mode. The project discovery helper needs desktop routes.
+
+   e. Check for "MCP verified" and "Ready". Leave Codex open for about 45 seconds.
+      Open a fresh chat. Older sessions may still expose the original tool list.
+      Keep the assigned ZIP private. Never upload it to a chat or repository.
+
+2. CHECK A NEW CHAT WITHOUT SENDING ANYTHING
+
+   Paste this in the new chat or use it as a diagnostic when needed.
+
+   "Check Chat Bridge health and desktop delivery. Read existing claims and
+   check whether this chat is indexed. Do not join, send messages or post."
+
+   If the chat cannot find its instructions, ask it to read
+   ~/.chat-bridge/coordination/COORDINATION.md. Try restarting Codex after setup.
+   The local helper can also be used from the original chat if its MCP tools
+   have not refreshed. Never take a link from one machine as the other chat's
+   local identity.
+
+3. COORDINATE REAL WORK WITHOUT RELAYING DEEP LINKS
+
+   Run setup once for each participating Windows account. In each participating
+   chat assign its own task and authorize joining the same project. Example:
+
+   "Join team on Chat Bridge. Coordinate my assigned task [scope] with
+   the other participating device. You may share task ownership, progress,
+   blockers and test results only. Check claims before changes, resolve
+   overlapping work and report verification."
+
+   Replace team with the same short project code on each computer.
+   The helper lists other chats that joined the same project. When
+   only one peer matches, use its verified address directly. If more than one
+   matches, use a known task owner or ask the user which peer. Never broadcast.
+   Joining publishes the project code and an opaque contact in the paired
+   directory. That entry persists and is visible to all paired devices.
+   It does not publish the raw chat link, chat title or transcript.
+
+   Future Codex chats load these instructions locally. They do not need the
+   private ZIP again. A chat must participate before peers can discover it.
+   A busy or closed chat may need its inbox checked after reopening.
+   This does not enable unattended execution of tasks requested by peers.
+
+4. IF A CHECK FAILS
+
+   - Timeout or connection refused. Confirm the private LAN and server availability.
+   - Certificate dates. Synchronize Windows time. Ask the owner to verify expiry.
+   - Wrong CA or identity. Preserve all original files. Confirm the assigned device
+     and server approval. Never disable verification or reuse another identity.
+   - Unknown recipient. Check Codex is open, the thread is not archived and the
+     listener is enabled. Wait for indexing. Run the check from step 2 again.
+   - Existing registration conflict. Run "codex mcp get chat-bridge". Confirm the
+     local account and client folder. The installer will not replace a conflict.
+   - Multiple clients. Have the owner check the intended identity before continuing.
+   - An old registration may still use its original Python environment. Preserve
+     that environment until the owner has planned its migration.
+   - Send only the exact error line to the owner. Never send ZIPs, secrets or keys.
+
+5. UNDO LOCAL AUTOMATION
+
+   In PowerShell use the currently installed client path.
+
+       $base = "$HOME\.chat-bridge\coordination"
+       $client = Get-Content "$base\client-path.txt" -Raw -Encoding UTF8
+       & "$base\chat-bridge.exe" --dir $client watch disable
+
+   Remove only the marked chat-bridge-coordination block from the printed Codex
+   instructions file. Keep unrelated edits. If setup created a new registration
+   and you want it removed, run "codex mcp remove chat-bridge". Keep existing
+   client and mailbox keys. Only the operator can revoke a device certificate.
+   Removing local instructions does not withdraw an already published contact.

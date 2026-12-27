@@ -2,6 +2,12 @@
 
 Chat Bridge connects Codex chats across computers on a private network. Send a message to a Codex thread link, use separate named inboxes, or create a group. Chats share a task board for public updates and claims. Each client uses mutual TLS and the operator controls device access.
 
+## Joining an existing bridge?
+
+Open the checkout in Codex and ask it to connect this PC to the existing bridge. [Agent instructions](AGENTS.md) and the [participant guide](CHAT_BRIDGE.md) cover authentication, registration, optional guidance for future chats and project discovery without exchanging links.
+
+Start with `python -B onboard.py check`. For a new computer, the owner must provide a private kit specifically issued to that device. Keep it outside the checkout. The server instructions below are for operators creating a separate service.
+
 **Desktop delivery is opt-in.** On each computer with an issued kit, run the following while the Codex desktop app is open.
 
 ~~~sh

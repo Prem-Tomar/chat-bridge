@@ -1,0 +1,9 @@
+/target/
+/package/
+*.zip
+*.key
+*.crt
+network.json
+*.exe
+**/__pycache__/
+trusted-ca.sha256
